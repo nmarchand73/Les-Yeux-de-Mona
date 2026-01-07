@@ -21,6 +21,7 @@ let showHelpers = false; // Afficher les helpers (masqués par défaut)
 let currentLightConfigName = 'gallery-spots'; // Configuration d'éclairage active
 let directionalLight = null; // Lumière directionnelle (pour config jour)
 let areaLight = null; // Lumière de zone (pour config jour)
+let hemisphereLight = null; // Lumière hémisphérique (pour éclairage ambiant réaliste)
 let animationEnabled = false; // Animation des spots activée
 let animationTime = 0; // Temps pour l'animation
 
@@ -42,15 +43,19 @@ const lightConfigurations = {
             decay: 1.5
         },
         ambientLight: {
+            enabled: false // Remplacé par HemisphereLight pour plus de réalisme
+        },
+        hemisphereLight: {
             enabled: true,
-            color: 0xffffff,
-            intensity: 0.5
+            skyColor: 0xf7f5f0, // Couleur ciel (blanc cassé/ivoire, similaire aux murs)
+            groundColor: 0x8b7355, // Couleur sol (brun terre)
+            intensity: 0.4 // Intensité modérée pour compléter les spots
         },
         fillLight: {
             enabled: true,
             type: 'point',
             color: 0xffffff,
-            intensity: 0.4,
+            intensity: 0.3, // Légèrement réduite car HemisphereLight fournit déjà de l'ambiance
             position: { x: 0, y: 5, z: 0 } // ceilingHeight - 1
         },
         directionalLight: {
@@ -66,18 +71,28 @@ const lightConfigurations = {
             enabled: false
         },
         ambientLight: {
-            enabled: false // Pièce dans le noir, seule la fenêtre éclaire
+            enabled: false // Remplacé par HemisphereLight pour plus de réalisme
+        },
+        hemisphereLight: {
+            enabled: true,
+            skyColor: 0x87ceeb, // Bleu ciel (simulation lumière du jour)
+            groundColor: 0x8b7355, // Couleur sol (brun terre)
+            intensity: 0.5 // Intensité modérée pour ambiance naturelle
         },
         fillLight: {
             enabled: false // Pas de lumière de remplissage
         },
         directionalLight: {
-            enabled: false // Pas de lumière directionnelle, seule la fenêtre
+            enabled: true, // Ajout d'une lumière directionnelle pour simuler le soleil
+            color: 0xfff4e5, // Blanc chaud (~4000K)
+            intensity: 0.8,
+            position: { x: 5, y: 8, z: 5 }, // Position haute et latérale
+            target: { x: 0, y: 1.5, z: -7.5 } // Cible vers le tableau
         },
         areaLight: {
             enabled: true,
             color: 0xe6f0ff, // ~6500K (blanc bleuté, ciel)
-            intensity: 4.0, // Intensité augmentée car seule source de lumière
+            intensity: 3.5, // Légèrement réduite car DirectionalLight complète
             width: 2.5, // Largeur de la fenêtre (plus large)
             height: 3.5, // Hauteur de la fenêtre (plus haute)
             position: { x: -7.4, y: 2.5, z: 0 } // Légèrement devant le mur pour éviter z-fighting
@@ -110,7 +125,13 @@ const lightConfigurations = {
             ]
         },
         ambientLight: {
-            enabled: false // Pièce dans le noir pour mettre en valeur les spots
+            enabled: false // Remplacé par HemisphereLight pour plus de réalisme
+        },
+        hemisphereLight: {
+            enabled: true,
+            skyColor: 0x1a1a1a, // Ciel très sombre (pièce dans le noir)
+            groundColor: 0x0a0a0a, // Sol très sombre
+            intensity: 0.1 // Très faible pour préserver l'effet dramatique des spots
         },
         fillLight: {
             enabled: false // Pas de lumière de remplissage
@@ -139,15 +160,19 @@ const lightConfigurations = {
             animated: true // Activer l'animation pour cette configuration
         },
         ambientLight: {
+            enabled: false // Remplacé par HemisphereLight pour plus de réalisme
+        },
+        hemisphereLight: {
             enabled: true,
-            color: 0xffffff,
-            intensity: 0.3 // Réduite pour effet dramatique
+            skyColor: 0x2a2a2a, // Ciel sombre (ambiance dramatique)
+            groundColor: 0x1a1a1a, // Sol sombre
+            intensity: 0.2 // Faible pour préserver l'effet dramatique
         },
         fillLight: {
             enabled: true, // Lumière de remplissage pour éclairer le tableau de manière constante
             type: 'point',
             color: 0xffffff,
-            intensity: 0.8, // Intensité élevée pour bien éclairer le tableau
+            intensity: 0.7, // Légèrement réduite car HemisphereLight complète
             position: { x: 0, y: 4.5, z: -6.5 } // Position fixe au-dessus du tableau
         },
         directionalLight: {
@@ -443,6 +468,44 @@ function createLightHelper(light) {
         // Helper pour RectAreaLight : utiliser RectAreaLightHelper
         const helper = new RectAreaLightHelper(light);
         helperGroup.add(helper);
+    } else if (light.type === 'HemisphereLight') {
+        // Helper pour HemisphereLight : hémisphère avec deux couleurs
+        // Sphère principale avec gradient (simplifié)
+        const sphereGeometry = new THREE.SphereGeometry(0.2, 16, 16, 0, Math.PI * 2, 0, Math.PI / 2);
+        const sphereMaterial = new THREE.MeshBasicMaterial({
+            color: light.color, // Couleur du ciel
+            opacity: 0.6,
+            transparent: true,
+            wireframe: true,
+            side: THREE.DoubleSide
+        });
+        const topSphere = new THREE.Mesh(sphereGeometry, sphereMaterial);
+        helperGroup.add(topSphere);
+        
+        // Hémisphère inférieur pour la couleur du sol
+        const bottomSphereGeometry = new THREE.SphereGeometry(0.2, 16, 16, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2);
+        const bottomSphereMaterial = new THREE.MeshBasicMaterial({
+            color: light.groundColor, // Couleur du sol
+            opacity: 0.6,
+            transparent: true,
+            wireframe: true,
+            side: THREE.DoubleSide
+        });
+        const bottomSphere = new THREE.Mesh(bottomSphereGeometry, bottomSphereMaterial);
+        bottomSphere.rotation.x = Math.PI;
+        helperGroup.add(bottomSphere);
+        
+        // Ligne centrale pour montrer la séparation ciel/sol
+        const lineGeometry = new THREE.RingGeometry(0.18, 0.22, 32);
+        const lineMaterial = new THREE.MeshBasicMaterial({
+            color: 0xffffff,
+            opacity: 0.4,
+            transparent: true,
+            side: THREE.DoubleSide
+        });
+        const separator = new THREE.Mesh(lineGeometry, lineMaterial);
+        separator.rotation.x = Math.PI / 2;
+        helperGroup.add(separator);
     }
     
     // Positionner le helper à la position de la lumière
@@ -484,6 +547,10 @@ function setupLights(configName = 'gallery-spots') {
         scene.remove(areaLight);
         areaLight = null;
     }
+    if (hemisphereLight) {
+        scene.remove(hemisphereLight);
+        hemisphereLight = null;
+    }
     
     // Charger la configuration
     const config = lightConfigurations[configName];
@@ -515,28 +582,32 @@ function setupLights(configName = 'gallery-spots') {
     if (config.spots && config.spots.enabled) {
         const spotsConfig = config.spots;
         
-        // Positionnement selon les standards muséaux :
+        // Positionnement selon les standards muséaux et best practices Three.js :
         // - Les spots doivent être au PLAFOND (ceilingHeight) pour un éclairage optimal
         // - Angle d'incidence de 30° par rapport à la verticale (standard muséal)
+        //   Cet angle minimise les reflets gênants et optimise la visibilité des détails
         // - Distance du mur : 1/3 de la hauteur du mur (règle du tiers)
         // - Cette configuration minimise les reflets gênants et les ombres portées
-        const optimalAngle = 30 * Math.PI / 180; // 30° en radians (standard muséal)
-        const optimalBeamAngle = 12 * Math.PI / 180; // Angle de faisceau standard
+        const optimalAngle = 30 * Math.PI / 180; // 30° en radians (standard muséal, optimal pour galeries)
+        const optimalBeamAngle = 12 * Math.PI / 180; // Angle de faisceau standard (12° pour éclairage précis)
         
         // Distance horizontale depuis le centre du tableau pour obtenir l'angle de 30°
+        // Calcul trigonométrique pour positionner les spots à l'angle optimal
         const distanceFromCenter = (ceilingHeight - paintingCenterY) * Math.tan(optimalAngle);
         
         // Espacement horizontal : symétrique de chaque côté du tableau
         // Les spots doivent être positionnés pour éclairer uniformément le tableau
+        // Utilisation du maximum entre 40% de la largeur et la distance calculée pour l'angle
         const spotHorizontalOffset = Math.max(
-            paintingActualWidth * 0.4, // 40% de la largeur pour un éclairage uniforme
-            distanceFromCenter * 0.9 // Basé sur l'angle de 30°
+            paintingActualWidth * 0.4, // 40% de la largeur pour un éclairage uniforme (best practice)
+            distanceFromCenter * 0.9 // Basé sur l'angle de 30° (légèrement réduit pour éviter les reflets)
         );
         
         // Distance du mur selon la règle du tiers : 1/3 de la hauteur du mur
+        // Cette règle muséale standard optimise l'éclairage et réduit les ombres
         // Pour un mur de 3m de haut, les spots doivent être à environ 1m du mur
         const wallHeight = 8; // Hauteur du mur (voir createGalleryWalls)
-        const spotDistanceFromWall = wallHeight / 3; // Règle du tiers (~1m pour un mur de 3m)
+        const spotDistanceFromWall = wallHeight / 3; // Règle du tiers (~2.67m pour un mur de 8m)
         
         // Position Y du spot : AU PLAFOND (standard muséal)
         // Les spots sont fixés au plafond, pas suspendus en dessous
@@ -552,9 +623,10 @@ function setupLights(configName = 'gallery-spots') {
             
             // Cible : centre du tableau pour un éclairage uniforme (standard muséal)
             // Les spots au plafond éclairent directement le centre du tableau
-            const targetX = 0; // Centre du tableau
-            const targetY = paintingCenterY; // Centre vertical du tableau
-            const targetZ = paintingZ; // Position Z du tableau
+            // Cette configuration assure une distribution uniforme de la lumière
+            const targetX = 0; // Centre du tableau (axe X)
+            const targetY = paintingCenterY; // Centre vertical du tableau (hauteur optimale)
+            const targetZ = paintingZ; // Position Z du tableau (contre le mur)
             
             // Intensité de base multipliée par 4.0 pour une puissance accrue des spots
             const baseIntensity = (spotsConfig.defaultIntensity || 1.0) * 5.5; // Intensité augmentée pour des couleurs plus vives
@@ -573,16 +645,21 @@ function setupLights(configName = 'gallery-spots') {
             // Seul le premier spot projette des ombres pour la performance
             spot.castShadow = (spotIndex === 0);
             
-            // Configuration optimale des ombres pour spots
+            // Configuration optimale des ombres pour spots (selon best practices Three.js)
             if (spot.castShadow) {
+                // Résolution élevée pour ombres nettes et précises
                 spot.shadow.mapSize.width = 4096;
                 spot.shadow.mapSize.height = 4096;
+                // Planes de la caméra optimisés pour la scène
                 spot.shadow.camera.near = 0.1;
                 spot.shadow.camera.far = 20;
+                // Bias négatif pour éviter les artefacts d'ombres (shadow acne)
                 spot.shadow.bias = -0.0001;
-                spot.shadow.normalBias = 0.02;
-                spot.shadow.radius = 8;
-                spot.shadow.blurSamples = 25;
+                spot.shadow.normalBias = 0.02; // Aide à réduire les artefacts sur surfaces courbes
+                // Ombres douces avec PCF (Percentage Closer Filtering)
+                spot.shadow.radius = 8; // Rayon de flou pour ombres douces
+                spot.shadow.blurSamples = 25; // Nombre d'échantillons pour qualité maximale
+                // FOV optimisé pour couvrir la zone d'éclairage du spot
                 spot.shadow.camera.fov = 50;
                 spot.shadow.camera.updateProjectionMatrix();
             }
@@ -643,6 +720,25 @@ function setupLights(configName = 'gallery-spots') {
         scene.add(ambientLight);
     }
     
+    // Créer la lumière hémisphérique si activée (plus réaliste que AmbientLight)
+    if (config.hemisphereLight && config.hemisphereLight.enabled) {
+        hemisphereLight = new THREE.HemisphereLight(
+            config.hemisphereLight.skyColor,
+            config.hemisphereLight.groundColor,
+            config.hemisphereLight.intensity
+        );
+        // Positionner la lumière hémisphérique au-dessus de la scène
+        hemisphereLight.position.set(0, 5, 0);
+        scene.add(hemisphereLight);
+        
+        // Créer un helper personnalisé pour HemisphereLight si les helpers sont activés
+        const hemisphereHelper = createLightHelper(hemisphereLight);
+        if (showHelpers) {
+            scene.add(hemisphereHelper);
+        }
+        lightHelpers.push(hemisphereHelper);
+    }
+    
     // Créer la lumière directionnelle si activée
     if (config.directionalLight && config.directionalLight.enabled) {
         directionalLight = new THREE.DirectionalLight(
@@ -660,20 +756,25 @@ function setupLights(configName = 'gallery-spots') {
             config.directionalLight.target.z
         );
         directionalLight.castShadow = true;
+        // Configuration optimale des ombres pour DirectionalLight (selon best practices Three.js)
+        // Résolution élevée pour ombres nettes
         directionalLight.shadow.mapSize.width = 4096;
         directionalLight.shadow.mapSize.height = 4096;
+        // Planes de la caméra orthographique
         directionalLight.shadow.camera.near = 0.1;
         directionalLight.shadow.camera.far = 25;
-        // Ajuster la caméra orthographique pour couvrir toute la scène
+        // Ajuster la caméra orthographique pour couvrir toute la scène (évite les ombres coupées)
         directionalLight.shadow.camera.left = -12;
         directionalLight.shadow.camera.right = 12;
         directionalLight.shadow.camera.top = 8;
         directionalLight.shadow.camera.bottom = -4;
         directionalLight.shadow.camera.updateProjectionMatrix();
+        // Bias optimisé pour DirectionalLight (légèrement différent de SpotLight)
         directionalLight.shadow.bias = -0.0002;
-        directionalLight.shadow.normalBias = 0.02;
-        directionalLight.shadow.radius = 10; // Ombres très douces pour lumière du jour
-        directionalLight.shadow.blurSamples = 25;
+        directionalLight.shadow.normalBias = 0.02; // Réduit les artefacts sur surfaces courbes
+        // Ombres très douces pour lumière du jour (simulation lumière naturelle)
+        directionalLight.shadow.radius = 10; // Rayon de flou plus large pour effet naturel
+        directionalLight.shadow.blurSamples = 25; // Nombre d'échantillons pour qualité maximale
         
         scene.add(directionalLight);
         scene.add(directionalLight.target);
@@ -3127,9 +3228,12 @@ function toggleSpotOnlyMode(enabled) {
     if (!config) return;
     
     if (enabled) {
-        // Mode "éclairage principal uniquement" : éteindre la lumière ambiante et la lumière de remplissage
+        // Mode "éclairage principal uniquement" : éteindre la lumière ambiante, hémisphérique et la lumière de remplissage
         if (ambientLight) {
             ambientLight.intensity = 0;
+        }
+        if (hemisphereLight) {
+            hemisphereLight.intensity = 0;
         }
         if (fillLight) {
             fillLight.intensity = 0;
@@ -3165,9 +3269,12 @@ function toggleSpotOnlyMode(enabled) {
             renderer.toneMappingExposure = 1.8; // Légèrement réduit mais toujours très éclatant
         }
     } else {
-        // Mode normal : rallumer la lumière ambiante et la lumière de remplissage
+        // Mode normal : rallumer la lumière ambiante, hémisphérique et la lumière de remplissage
         if (ambientLight && config.ambientLight && config.ambientLight.enabled) {
             ambientLight.intensity = config.ambientLight.intensity;
+        }
+        if (hemisphereLight && config.hemisphereLight && config.hemisphereLight.enabled) {
+            hemisphereLight.intensity = config.hemisphereLight.intensity;
         }
         if (fillLight && config.fillLight && config.fillLight.enabled) {
             fillLight.intensity = config.fillLight.intensity;
