@@ -1,6 +1,7 @@
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RectAreaLightHelper } from 'three/addons/helpers/RectAreaLightHelper.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 // Variables globales
 let scene, camera, renderer, controls;
@@ -23,12 +24,15 @@ let areaLight = null;
 let animationEnabled = false;
 let animationTime = 0;
 let artworksData = []; // Données des œuvres à afficher
-const GALLERY_EXPOSURE = 1.85;
-const GALLERY_FOG_DENSITY = 0.004;
+// Research-backed: museum ~3000K, ACES exposure kept moderate so clearcoat reads
+const GALLERY_EXPOSURE = 1.55;
+const GALLERY_FOG_DENSITY = 0.0035;
+const MUSEUM_ANGLE = 30 * Math.PI / 180; // ERCO / licht.de “museum angle”
 
 // Textures partagées pour optimiser l'utilisation des unités de texture WebGL
 let sharedCanvasNormalMap = null;
 let sharedCanvasRoughnessMap = null;
+let sharedClearcoatNormalMap = null; // varnish film only (not weave)
 let sharedEnvironmentMap = null;
 
 // Matériaux partagés pour les spots (pour réduire les uniformes WebGL)
@@ -43,33 +47,34 @@ const lightConfigurations = {
         spots: {
             enabled: true,
             count: 3,
-            colorTemperature: 0xfff1de,
-            defaultIntensity: 1.35,
+            // ~3000K gallery LED (museum CCT guidance)
+            colorTemperature: 0xffe4c4,
+            defaultIntensity: 1.15,
             spacing: 0.8,
             distanceFromWall: 1.15,
-            angle: 30 * Math.PI / 180,
-            // SpotLight.angle is radians (cone half-angle), not a tan*distance product
-            beamAngle: 32 * Math.PI / 180,
-            distance: 18,
-            penumbra: 0.45,
-            decay: 1.2
+            angle: MUSEUM_ANGLE,
+            // Cone half-angle: wide enough to cover the canvas, soft edge
+            beamAngle: 28 * Math.PI / 180,
+            distance: 16,
+            penumbra: 0.55,
+            decay: 1.35
         },
         ambientLight: {
             enabled: true,
-            color: 0xfff8f0,
-            intensity: 0.35
+            color: 0xfff4e8,
+            intensity: 0.28
         },
         hemisphereLight: {
             enabled: true,
             skyColor: 0xf7f5f0,
             groundColor: 0x8b7355,
-            intensity: 0.55
+            intensity: 0.48
         },
         fillLight: {
             enabled: true,
             type: 'point',
-            color: 0xfff4e8,
-            intensity: 0.55,
+            color: 0xfff0dd,
+            intensity: 0.4,
             position: { x: 0, y: 5, z: 0 }
         },
         directionalLight: {
@@ -1260,6 +1265,149 @@ function createFrame(width, height, style = null) {
     return frameGroup;
 }
 
+/** Normal map de tissage de toile (partagée entre toutes les œuvres). */
+function ensureSharedCanvasNormalMap() {
+    if (sharedCanvasNormalMap) return sharedCanvasNormalMap;
+
+    const size = 512;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'rgb(128, 128, 255)';
+    ctx.fillRect(0, 0, size, size);
+
+    const spacing = 3;
+    const thread = 1.2;
+    const depth = 18;
+    for (let y = 0; y < size; y += spacing) {
+        ctx.fillStyle = `rgb(${128 - depth}, ${128 - depth}, ${255 - depth})`;
+        ctx.fillRect(0, y, size, thread);
+    }
+    for (let x = 0; x < size; x += spacing) {
+        ctx.fillStyle = `rgb(${128 - depth}, ${128 - depth}, ${255 - depth})`;
+        ctx.fillRect(x, 0, thread, size);
+    }
+
+    const img = ctx.getImageData(0, 0, size, size);
+    for (let i = 0; i < img.data.length; i += 4) {
+        const n = (Math.random() - 0.5) * 10;
+        img.data[i] = Math.max(0, Math.min(255, img.data[i] + n));
+        img.data[i + 1] = Math.max(0, Math.min(255, img.data[i + 1] + n));
+        img.data[i + 2] = Math.max(170, Math.min(255, img.data[i + 2] + n * 0.25));
+    }
+    ctx.putImageData(img, 0, 0);
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(14, 14);
+    texture.generateMipmaps = false;
+    texture.minFilter = THREE.LinearFilter;
+    texture.needsUpdate = true;
+    sharedCanvasNormalMap = texture;
+    return texture;
+}
+
+/** Roughness map grain de toile (partagée). */
+function ensureSharedCanvasRoughnessMap() {
+    if (sharedCanvasRoughnessMap) return sharedCanvasRoughnessMap;
+
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    const img = ctx.createImageData(size, size);
+    for (let i = 0; i < img.data.length; i += 4) {
+        const v = 118 + Math.floor((Math.random() - 0.5) * 28);
+        img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
+        img.data[i + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(6, 6);
+    texture.generateMipmaps = false;
+    texture.minFilter = THREE.LinearFilter;
+    texture.needsUpdate = true;
+    sharedCanvasRoughnessMap = texture;
+    return texture;
+}
+
+/**
+ * Clearcoat normal: soft varnish orange-peel / micro-scratches ONLY.
+ * Three.js docs: clearcoat normals are independent of the base weave map
+ * (mrdoob#12867 / #17079). Do not reuse the canvas weave here.
+ */
+function ensureSharedClearcoatNormalMap() {
+    if (sharedClearcoatNormalMap) return sharedClearcoatNormalMap;
+
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'rgb(128, 128, 255)';
+    ctx.fillRect(0, 0, size, size);
+
+    // Broad shallow “orange peel”
+    for (let i = 0; i < 40; i++) {
+        const x = Math.random() * size;
+        const y = Math.random() * size;
+        const r = 18 + Math.random() * 40;
+        const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+        const d = 6 + Math.random() * 6;
+        g.addColorStop(0, `rgba(${128 - d}, ${128 - d}, ${255 - d * 0.3}, 0.55)`);
+        g.addColorStop(1, 'rgba(128, 128, 255, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    // Fine swirl scratches
+    ctx.strokeStyle = 'rgba(110, 110, 240, 0.25)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 25; i++) {
+        const x0 = Math.random() * size;
+        const y0 = Math.random() * size;
+        const a = Math.random() * Math.PI * 2;
+        const len = 20 + Math.random() * 60;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.quadraticCurveTo(
+            x0 + Math.cos(a) * len * 0.5 + (Math.random() - 0.5) * 12,
+            y0 + Math.sin(a) * len * 0.5 + (Math.random() - 0.5) * 12,
+            x0 + Math.cos(a) * len,
+            y0 + Math.sin(a) * len
+        );
+        ctx.stroke();
+    }
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(2.5, 2.5);
+    texture.generateMipmaps = false;
+    texture.minFilter = THREE.LinearFilter;
+    texture.needsUpdate = true;
+    sharedClearcoatNormalMap = texture;
+    return texture;
+}
+
+/** Env map galerie pour reflets de vernis (PMREM, partagée). */
+function ensureSharedEnvironmentMap() {
+    if (sharedEnvironmentMap || !renderer) return sharedEnvironmentMap;
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    pmrem.compileEquirectangularShader();
+    sharedEnvironmentMap = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+    return sharedEnvironmentMap;
+}
+
 // Fonction pour charger un tableau
 function loadPainting(artwork, position) {
     return new Promise((resolve, reject) => {
@@ -1306,62 +1454,75 @@ function loadPainting(artwork, position) {
                     }
                 }
                 
-                const geometry = new THREE.PlaneGeometry(width, height);
-                
-                // Canvas lisible sous éclairage muséal : albedo + léger self-illum
-                // (évite les toiles noires quand les spots sont mal orientés)
-                const frontMaterial = new THREE.MeshStandardMaterial({
+                const geometry = new THREE.PlaneGeometry(width, height, 1, 1);
+                const canvasNormalMap = ensureSharedCanvasNormalMap();
+                const canvasRoughnessMap = ensureSharedCanvasRoughnessMap();
+                const clearcoatNormalMap = ensureSharedClearcoatNormalMap();
+                const envMap = ensureSharedEnvironmentMap();
+
+                // Single-layer PBR: pigment + weave (base) + varnish film (clearcoat).
+                // Sources: Three.js MeshPhysicalMaterial clearcoat docs; CraftPBR coat layering;
+                // ERCO museum angle for lighting (spots). No separate varnish plane — it
+                // flattens color and doubles PhysicalMaterial cost ×20 paintings.
+                const paintMaterial = new THREE.MeshPhysicalMaterial({
                     map: texture,
+                    normalMap: canvasNormalMap,
+                    normalScale: new THREE.Vector2(0.22, 0.22),
+                    roughnessMap: canvasRoughnessMap,
+                    roughness: 0.52,
+                    metalness: 0.0,
+                    clearcoat: 0.85,
+                    clearcoatRoughness: 0.12,
+                    clearcoatNormalMap,
+                    clearcoatNormalScale: new THREE.Vector2(0.12, 0.12),
+                    // Tiny emissive only — high emissiveMap washes out PBR (flattens varnish)
                     emissiveMap: texture,
                     emissive: 0xffffff,
-                    emissiveIntensity: 0.42,
-                    side: THREE.FrontSide,
-                    roughness: 0.62,
-                    metalness: 0.0
+                    emissiveIntensity: 0.06,
+                    side: THREE.FrontSide
                 });
-                
-                // Matériau partagé pour le dos de tous les tableaux (identique pour tous)
+                if (envMap) {
+                    paintMaterial.envMap = envMap;
+                    paintMaterial.envMapIntensity = 0.75;
+                }
+
                 if (!sharedBackMaterial) {
                     sharedBackMaterial = new THREE.MeshStandardMaterial({
-                        color: 0xd4c4b0,
-                        roughness: 0.8,
+                        color: 0xcbb89a,
+                        roughness: 0.85,
                         metalness: 0.0,
-                        side: THREE.FrontSide,
-                        transparent: false,
-                        opacity: 1.0
+                        side: THREE.FrontSide
                     });
                 }
-                const backMaterial = sharedBackMaterial;
-                
-                const paintingGroup = new THREE.Group();
-                
-                const frontPainting = new THREE.Mesh(geometry, frontMaterial);
-                // Pas de castShadow sur la toile : évite l’ombre diagonale dure sur le mur
-                frontPainting.castShadow = false;
-                frontPainting.receiveShadow = true;
-                frontPainting.renderOrder = 1;
-                paintingGroup.add(frontPainting);
 
-                // Verre musée discret (overlay transparent — évite MeshPhysical/transmission coûteux)
-                const glass = new THREE.Mesh(
-                    geometry,
+                const paintingGroup = new THREE.Group();
+
+                // Châssis / épaisseur de toile (côtés visibles en perspective)
+                const stretcherDepth = 0.028;
+                const stretcher = new THREE.Mesh(
+                    new THREE.BoxGeometry(width * 0.995, height * 0.995, stretcherDepth),
                     new THREE.MeshStandardMaterial({
-                        color: 0xe8f2ff,
-                        transparent: true,
-                        opacity: 0.1,
-                        roughness: 0.12,
-                        metalness: 0.05,
-                        side: THREE.FrontSide,
-                        depthWrite: false
+                        color: 0x8a7355,
+                        roughness: 0.9,
+                        metalness: 0.0
                     })
                 );
-                glass.position.z = 0.012;
-                glass.renderOrder = 2;
-                paintingGroup.add(glass);
-                
-                const backPainting = new THREE.Mesh(geometry, backMaterial);
+                stretcher.position.z = -stretcherDepth / 2 - 0.002;
+                stretcher.castShadow = true;
+                stretcher.receiveShadow = true;
+                paintingGroup.add(stretcher);
+
+                const paintLayer = new THREE.Mesh(geometry, paintMaterial);
+                paintLayer.position.z = 0.001;
+                paintLayer.castShadow = false;
+                paintLayer.receiveShadow = true;
+                paintLayer.renderOrder = 1;
+                paintLayer.userData.isPaintLayer = true;
+                paintingGroup.add(paintLayer);
+
+                const backPainting = new THREE.Mesh(geometry, sharedBackMaterial);
                 backPainting.rotation.y = Math.PI;
-                backPainting.position.z = -0.02;
+                backPainting.position.z = -stretcherDepth - 0.004;
                 backPainting.castShadow = true;
                 backPainting.receiveShadow = true;
                 backPainting.renderOrder = 0;
@@ -1673,13 +1834,9 @@ function setupLights(configName) {
             const paintingCenterY = paintingPos.y; // Position du centre du tableau
             const paintingTopY = paintingPos.y + paintingActualHeight / 2; // Position du haut du tableau
             
-            // Calculer la position optimale des spots avec un angle de 30° par rapport à la verticale
-            // Angle optimal d'incidence : 30° (selon les standards muséaux)
-            const optimalAngle = 30 * Math.PI / 180; // 30° en radians
-            
-            // Distance horizontale depuis le centre du tableau pour obtenir l'angle de 30°
-            // tan(30°) = distance_horizontale / distance_verticale
-            // On veut que les spots soient positionnés pour éclairer le centre du tableau avec cet angle
+            // Museum angle (ERCO / licht.de): incidence ≈ 30° from vertical.
+            // Horizontal offset from wall: x = Δy · tan(30°).
+            const optimalAngle = MUSEUM_ANGLE;
             const distanceFromCenter = (ceilingHeight - paintingCenterY) * Math.tan(optimalAngle);
             
             // Espacement horizontal optimal : les spots doivent être positionnés de manière symétrique
@@ -1993,6 +2150,12 @@ async function init() {
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
         renderer.toneMappingExposure = GALLERY_EXPOSURE;
         renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+        // Shared PBR maps for varnish + weave (created once for all paintings)
+        ensureSharedEnvironmentMap();
+        ensureSharedCanvasNormalMap();
+        ensureSharedCanvasRoughnessMap();
+        ensureSharedClearcoatNormalMap();
         
         container.appendChild(renderer.domElement);
         
