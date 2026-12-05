@@ -248,7 +248,9 @@ function extractYear(dateStr) {
 }
 
 /**
- * Open the 3D gallery view in a new tab with filtered artworks
+ * Open the 3D gallery view in a new tab with filtered artworks.
+ * IDs go in the URL hash (not the query string): Amplify/CloudFront WAF
+ * blocks long query strings with HTTP 403 ("Request blocked").
  */
 function open3DGallery() {
     ensureFilteredArtworks();
@@ -261,13 +263,16 @@ function open3DGallery() {
         return;
     }
     
-    // Pass only artwork IDs (much shorter)
     const artworkIds = filteredArtworks.map(artwork => artwork.id);
+    // Prefer a short flag when the selection is the full collection.
+    const hash = (
+        typeof allArtworks !== 'undefined'
+        && allArtworks.length > 0
+        && artworkIds.length === allArtworks.length
+    )
+        ? 'all=1'
+        : `ids=${encodeURIComponent(artworkIds.join(','))}`;
     
-    // Encode IDs in base64 to reduce size
-    const encodedIds = encodeURIComponent(JSON.stringify(artworkIds));
-    
-    // Open 3D gallery in a new tab
-    window.open(`gallery3d-multi.html?ids=${encodedIds}`, '_blank');
+    window.open(`gallery3d-multi.html#${hash}`, '_blank');
 }
 

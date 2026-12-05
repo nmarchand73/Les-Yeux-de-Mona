@@ -142,20 +142,59 @@ const lightConfigurations = {
     }
 };
 
-// Fonction pour récupérer les IDs depuis l'URL
-function getArtworkIds() {
-    const params = new URLSearchParams(window.location.search);
-    const idsParam = params.get('ids');
-    
-    if (idsParam) {
+/**
+ * Parse an ids payload: JSON array, or comma-separated ids.
+ * Accepts values already decoded by URLSearchParams / URLSearchParams(hash).
+ */
+function parseIdsPayload(raw) {
+    if (!raw) return [];
+    const value = raw.trim();
+    if (!value) return [];
+    if (value.startsWith('[')) {
         try {
-            return JSON.parse(decodeURIComponent(idsParam));
+            const parsed = JSON.parse(value);
+            return Array.isArray(parsed) ? parsed.map(String) : [];
         } catch (e) {
-            console.error('Erreur lors du parsing des IDs:', e);
+            console.error('Erreur lors du parsing JSON des IDs:', e);
             return [];
         }
     }
-    return [];
+    return value.split(',').map(id => id.trim()).filter(Boolean);
+}
+
+/**
+ * Read gallery selection from the URL.
+ * Prefer the hash (#ids=... / #all=1) so CloudFront/WAF never sees a long
+ * query string (Amplify returns 403 "Request blocked" for those).
+ * Query-string ?ids= remains supported for short / legacy links.
+ */
+function getArtworkSelection() {
+    const hash = window.location.hash.startsWith('#')
+        ? window.location.hash.slice(1)
+        : window.location.hash;
+    const hashParams = new URLSearchParams(hash);
+    const queryParams = new URLSearchParams(window.location.search);
+
+    if (hashParams.get('all') === '1' || queryParams.get('all') === '1') {
+        return { mode: 'all', ids: [] };
+    }
+
+    const fromHash = hashParams.get('ids');
+    if (fromHash) {
+        return { mode: 'ids', ids: parseIdsPayload(fromHash) };
+    }
+
+    const fromQuery = queryParams.get('ids');
+    if (fromQuery) {
+        return { mode: 'ids', ids: parseIdsPayload(fromQuery) };
+    }
+
+    return { mode: 'none', ids: [] };
+}
+
+function getArtworkIds() {
+    const selection = getArtworkSelection();
+    return selection.mode === 'ids' ? selection.ids : [];
 }
 
 // Fonction pour charger les données des œuvres depuis le JSON
@@ -183,19 +222,22 @@ async function loadArtworksData() {
     }
 }
 
-// Fonction pour récupérer les œuvres filtrées par IDs
+// Fonction pour récupérer les œuvres filtrées par IDs (ou toute la collection)
 async function getFilteredArtworks() {
-    const ids = getArtworkIds();
-    if (ids.length === 0) {
+    const selection = getArtworkSelection();
+    if (selection.mode === 'none') {
         return [];
     }
-    
+
     const allArtworks = await loadArtworksData();
-    
-    // Filtrer les œuvres selon les IDs et mapper les données
-    return allArtworks.filter(artwork => ids.includes(artwork.id)).map(artwork => ({
+    const selected = selection.mode === 'all'
+        ? allArtworks
+        : allArtworks.filter(artwork => selection.ids.includes(artwork.id));
+
+    // Mapper les données (chemin image relatif depuis site/)
+    return selected.map(artwork => ({
         id: artwork.id,
-        image: artwork.image_hd_local, // Chemin relatif depuis site/ (ex: "images/louvre/...")
+        image: artwork.image_hd_local,
         title: artwork.titre,
         artist: artwork.artiste,
         height: artwork.dimensions?.hauteur || null,
@@ -1281,6 +1323,11 @@ function positionPaintings() {
     // Limiter le nombre de tableaux pour éviter de dépasser la limite WebGL (MAX_FRAGMENT_UNIFORM_VECTORS)
     // Chaque tableau consomme des uniformes, donc on limite à 20 tableaux maximum
     const MAX_PAINTINGS = 20;
+    if (artworksData.length > MAX_PAINTINGS) {
+        console.warn(
+            `Galerie 3D: ${artworksData.length} œuvres demandées, affichage limité à ${MAX_PAINTINGS} (limite WebGL).`
+        );
+    }
     const limitedArtworks = artworksData.slice(0, MAX_PAINTINGS);
     
     // Répartir les tableaux sur les 4 murs de manière équilibrée
