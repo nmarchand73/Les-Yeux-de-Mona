@@ -46,7 +46,7 @@ const lightConfigurations = {
             colorTemperature: 0xfff1de,
             defaultIntensity: 1.35,
             spacing: 0.8,
-            distanceFromWall: 0.85,
+            distanceFromWall: 1.15,
             angle: 30 * Math.PI / 180,
             // SpotLight.angle is radians (cone half-angle), not a tan*distance product
             beamAngle: 32 * Math.PI / 180,
@@ -87,7 +87,7 @@ const lightConfigurations = {
             colorTemperature: 0xfff1de,
             defaultIntensity: 0.7,
             spacing: 0.8,
-            distanceFromWall: 0.85,
+            distanceFromWall: 1.15,
             angle: 30 * Math.PI / 180,
             beamAngle: 28 * Math.PI / 180,
             distance: 18,
@@ -128,7 +128,7 @@ const lightConfigurations = {
             colorTemperature: 0xfff1de,
             defaultIntensity: 1.2,
             spacing: 0.8,
-            distanceFromWall: 0.85,
+            distanceFromWall: 1.15,
             angle: 30 * Math.PI / 180,
             beamAngle: 30 * Math.PI / 180,
             distance: 18,
@@ -269,7 +269,8 @@ async function getFilteredArtworks() {
 
 // Fonction pour créer un objet visuel représentant un spot au plafond
 // Échelle réaliste : un spot de galerie fait environ 10-15 cm de diamètre
-function createSpotMesh(position, color) {
+// lookAtTarget: oriente le faisceau vers l’œuvre (évite les “pastilles” à plat sur le mur)
+function createSpotMesh(position, color, lookAtTarget = null) {
     // Initialiser les matériaux partagés une seule fois pour tous les spots
     if (!sharedSpotMaterials) {
         sharedSpotMaterials = {
@@ -401,9 +402,15 @@ function createSpotMesh(position, color) {
         spotGroup.add(screw);
     }
     
-    // Positionner le groupe au plafond
+    // Positionner le groupe au plafond et l’orienter vers la toile
     spotGroup.position.copy(position);
-    
+    if (lookAtTarget) {
+        // L’axe local -Y du mesh pointe vers le bas du réflecteur
+        const down = new THREE.Vector3(0, -1, 0);
+        const dir = lookAtTarget.clone().sub(position).normalize();
+        spotGroup.quaternion.setFromUnitVectors(down, dir);
+    }
+
     return spotGroup;
 }
 
@@ -447,83 +454,155 @@ function createLightHelper(light) {
     return helperGroup;
 }
 
-// Fonction pour créer une texture de parquet
+// Texture parquet chêne (lattes longitudinales + grain) — plus musée que le damier
 function createParquetTexture() {
-    const size = 512;
-    const tileSize = 64;
+    const size = 1024;
+    const plankH = 56;
     const canvas = document.createElement('canvas');
     canvas.width = size;
     canvas.height = size;
     const context = canvas.getContext('2d');
-    
-    const baseColor = '#c9a961';
-    const darkColor = '#b8954f';
-    const lightColor = '#d4b873';
-    
-    context.fillStyle = baseColor;
-    context.fillRect(0, 0, size, size);
-    
-    context.strokeStyle = darkColor;
-    context.lineWidth = 1;
-    
-    for (let y = 0; y < size; y += tileSize) {
-        context.beginPath();
-        context.moveTo(0, y);
-        context.lineTo(size, y);
-        context.stroke();
-        
-        for (let x = 0; x < size; x += tileSize) {
-            const isDark = ((x / tileSize) + (y / tileSize)) % 2 === 0;
-            context.fillStyle = isDark ? darkColor : lightColor;
-            context.fillRect(x, y, tileSize, tileSize);
+
+    const tones = ['#c4a574', '#b8955f', '#d0b082', '#a8844e', '#c9aa70', '#b69058'];
+
+    for (let y = 0; y < size; y += plankH) {
+        let x = 0;
+        const rowOffset = ((y / plankH) % 2) * 90;
+        x = -rowOffset;
+        while (x < size) {
+            const plankW = 160 + Math.floor(Math.random() * 120);
+            const tone = tones[Math.floor(Math.random() * tones.length)];
+            context.fillStyle = tone;
+            context.fillRect(x, y, plankW - 1, plankH - 1);
+
+            // Grain du bois
+            context.strokeStyle = 'rgba(90, 60, 30, 0.08)';
+            context.lineWidth = 1;
+            for (let g = 0; g < 7; g++) {
+                const gy = y + 6 + g * ((plankH - 12) / 7) + (Math.random() - 0.5) * 2;
+                context.beginPath();
+                context.moveTo(x + 2, gy);
+                for (let px = x + 2; px < x + plankW - 2; px += 8) {
+                    context.lineTo(px, gy + (Math.random() - 0.5) * 1.5);
+                }
+                context.stroke();
+            }
+
+            // Joints
+            context.strokeStyle = 'rgba(70, 45, 20, 0.35)';
+            context.strokeRect(x + 0.5, y + 0.5, plankW - 1, plankH - 1);
+            x += plankW;
         }
     }
-    
-    for (let x = 0; x < size; x += tileSize) {
-        context.beginPath();
-        context.moveTo(x, 0);
-        context.lineTo(x, size);
-        context.stroke();
-    }
-    
+
     const imageData = context.getImageData(0, 0, size, size);
     const data = imageData.data;
     for (let i = 0; i < data.length; i += 4) {
-        const noise = (Math.random() - 0.5) * 10;
+        const noise = (Math.random() - 0.5) * 8;
         data[i] = Math.max(0, Math.min(255, data[i] + noise));
-        data[i + 1] = Math.max(0, Math.min(255, data[i + 1] + noise));
-        data[i + 2] = Math.max(0, Math.min(255, data[i + 2] + noise));
+        data[i + 1] = Math.max(0, Math.min(255, data[i + 1] + noise * 0.85));
+        data[i + 2] = Math.max(0, Math.min(255, data[i + 2] + noise * 0.6));
     }
     context.putImageData(imageData, 0, 0);
-    
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.anisotropy = 8;
+    texture.repeat.set(8, 7);
+    texture.needsUpdate = true;
+    return texture;
+}
+
+function createParquetRoughnessMap() {
+    const size = 512;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#b0b0b0';
+    ctx.fillRect(0, 0, size, size);
+    const img = ctx.getImageData(0, 0, size, size);
+    for (let i = 0; i < img.data.length; i += 4) {
+        const v = 150 + Math.floor((Math.random() - 0.5) * 40);
+        img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
+        img.data[i + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
     const texture = new THREE.CanvasTexture(canvas);
     texture.wrapS = THREE.RepeatWrapping;
     texture.wrapT = THREE.RepeatWrapping;
-    texture.repeat.set(4, 4);
+    texture.repeat.set(8, 7);
     texture.needsUpdate = true;
-    
     return texture;
 }
 
 // Fonction pour créer le sol de la galerie
 function createGalleryFloor() {
-    const floorGeometry = new THREE.PlaneGeometry(60, 50); // Sol adapté à la taille de la salle agrandie
+    const floorGeometry = new THREE.PlaneGeometry(60, 50);
     const floorTexture = createParquetTexture();
-    
+    const roughnessMap = createParquetRoughnessMap();
+
     const floorMaterial = new THREE.MeshStandardMaterial({
         map: floorTexture,
-        color: 0xd4c4b0,
-        roughness: 0.75,
+        roughnessMap,
+        color: 0xffffff,
+        roughness: 0.42,
         metalness: 0.0,
         flatShading: false
-        // Pas d'envMap pour économiser les uniformes
     });
-    
+
     const floor = new THREE.Mesh(floorGeometry, floorMaterial);
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -2;
     floor.receiveShadow = true;
     return floor;
+}
+
+// Plinthes + cimaise pour ancrer la salle (détail musée)
+function createGalleryTrim() {
+    const group = new THREE.Group();
+    const roomWidth = 60;
+    const roomDepth = 50;
+    const floorY = -2;
+    const wallHeight = 8;
+    const skirtingH = 0.14;
+    const railH = 0.04;
+    const railY = floorY + wallHeight - 0.55;
+    const wood = new THREE.MeshStandardMaterial({
+        color: 0x6e4f32,
+        roughness: 0.55,
+        metalness: 0.05
+    });
+    const paint = new THREE.MeshStandardMaterial({
+        color: 0xeee8dc,
+        roughness: 0.7,
+        metalness: 0.0
+    });
+
+    const addBox = (w, h, d, x, y, z, rotY, material) => {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+        mesh.position.set(x, y, z);
+        mesh.rotation.y = rotY || 0;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        group.add(mesh);
+    };
+
+    // Plinthes (4 murs)
+    addBox(roomWidth, skirtingH, 0.06, 0, floorY + skirtingH / 2, -roomDepth / 2 + 0.03, 0, wood);
+    addBox(roomWidth, skirtingH, 0.06, 0, floorY + skirtingH / 2, roomDepth / 2 - 0.03, 0, wood);
+    addBox(roomDepth, skirtingH, 0.06, -roomWidth / 2 + 0.03, floorY + skirtingH / 2, 0, Math.PI / 2, wood);
+    addBox(roomDepth, skirtingH, 0.06, roomWidth / 2 - 0.03, floorY + skirtingH / 2, 0, Math.PI / 2, wood);
+
+    // Cimaise / picture rail
+    addBox(roomWidth, railH, 0.045, 0, railY, -roomDepth / 2 + 0.025, 0, paint);
+    addBox(roomWidth, railH, 0.045, 0, railY, roomDepth / 2 - 0.025, 0, paint);
+    addBox(roomDepth, railH, 0.045, -roomWidth / 2 + 0.025, railY, 0, Math.PI / 2, paint);
+    addBox(roomDepth, railH, 0.045, roomWidth / 2 - 0.025, railY, 0, Math.PI / 2, paint);
+
+    return group;
 }
 
 // Fonction pour créer une texture de mur avec relief et nuances
@@ -1093,32 +1172,37 @@ function getFrameStyle(index) {
     return frameStyles[styleKeys[index % styleKeys.length]];
 }
 
-// Fonction pour créer un cadre avec un style spécifique (baguette + passe-partout)
+// Cadre multi-profils (baguette / gola / passe-partout) pour un relief plus crédible
 function createFrame(width, height, style = null) {
     const frameGroup = new THREE.Group();
     
-    // Si aucun style n'est fourni, utiliser un style par défaut
     if (!style) {
         style = frameStyles.dark_wood;
     }
     
-    const depth = style.depth || 0.1;
-    const moulding = depth * 0.55;
+    const depth = (style.depth || 0.1) * 1.15;
+    const outer = depth;
+    const mid = depth * 0.62;
+    const inner = depth * 0.34;
     const frameMaterial = new THREE.MeshStandardMaterial({
         color: style.color,
         roughness: style.roughness,
         metalness: style.metalness
     });
-    const innerMaterial = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(style.color).multiplyScalar(0.72).getHex(),
-        roughness: Math.min(1, style.roughness + 0.15),
-        metalness: style.metalness * 0.6
+    const highlightMaterial = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(style.color).offsetHSL(0, 0, 0.08).getHex(),
+        roughness: Math.max(0.15, style.roughness - 0.1),
+        metalness: Math.min(1, style.metalness + 0.1)
     });
-    // Passe-partout ivoire : isole l’œuvre et donne de la profondeur
-    const matBorder = Math.max(0.045, Math.min(width, height) * 0.045);
+    const shadowMaterial = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(style.color).multiplyScalar(0.55).getHex(),
+        roughness: Math.min(1, style.roughness + 0.2),
+        metalness: style.metalness * 0.5
+    });
+    const matBorder = Math.max(0.05, Math.min(width, height) * 0.055);
     const matMaterial = new THREE.MeshStandardMaterial({
-        color: 0xf3efe6,
-        roughness: 0.92,
+        color: 0xf6f1e6,
+        roughness: 0.9,
         metalness: 0.0
     });
     
@@ -1129,42 +1213,43 @@ function createFrame(width, height, style = null) {
         mesh.receiveShadow = true;
         frameGroup.add(mesh);
     };
-    
-    // Baguette extérieure
-    const outerW = width + depth * 2;
-    const outerH = height + depth * 2;
-    addRail(outerW, depth, depth, 0, height / 2 + depth / 2, 0, frameMaterial);
-    addRail(outerW, depth, depth, 0, -height / 2 - depth / 2, 0, frameMaterial);
-    addRail(depth, height, depth, -width / 2 - depth / 2, 0, 0, frameMaterial);
-    addRail(depth, height, depth, width / 2 + depth / 2, 0, 0, frameMaterial);
-    
-    // Lèvre intérieure (chanfrein simulé)
-    addRail(width + moulding, moulding * 0.55, depth * 0.55, 0, height / 2 + moulding * 0.15, depth * 0.12, innerMaterial);
-    addRail(width + moulding, moulding * 0.55, depth * 0.55, 0, -height / 2 - moulding * 0.15, depth * 0.12, innerMaterial);
-    addRail(moulding * 0.55, height + moulding * 0.2, depth * 0.55, -width / 2 - moulding * 0.15, 0, depth * 0.12, innerMaterial);
-    addRail(moulding * 0.55, height + moulding * 0.2, depth * 0.55, width / 2 + moulding * 0.15, 0, depth * 0.12, innerMaterial);
-    
+
+    const addRectFrame = (inset, thickness, depthZ, z, material) => {
+        const iw = width + inset * 2;
+        const ih = height + inset * 2;
+        addRail(iw + thickness * 2, thickness, depthZ, 0, height / 2 + inset + thickness / 2, z, material);
+        addRail(iw + thickness * 2, thickness, depthZ, 0, -height / 2 - inset - thickness / 2, z, material);
+        addRail(thickness, ih, depthZ, -width / 2 - inset - thickness / 2, 0, z, material);
+        addRail(thickness, ih, depthZ, width / 2 + inset + thickness / 2, 0, z, material);
+    };
+
+    // Profils successifs (extérieur → intérieur)
+    addRectFrame(outer, outer, depth, 0, frameMaterial);
+    addRectFrame(mid * 0.85, mid * 0.45, depth * 0.7, depth * 0.08, highlightMaterial);
+    addRectFrame(inner * 0.55, inner * 0.35, depth * 0.45, depth * 0.16, shadowMaterial);
+
     // Passe-partout
-    const matOuterW = width + matBorder * 2;
-    const matOuterH = height + matBorder * 2;
-    addRail(matOuterW, matBorder, 0.012, 0, height / 2 + matBorder / 2, depth * 0.28, matMaterial);
-    addRail(matOuterW, matBorder, 0.012, 0, -height / 2 - matBorder / 2, depth * 0.28, matMaterial);
-    addRail(matBorder, height, 0.012, -width / 2 - matBorder / 2, 0, depth * 0.28, matMaterial);
-    addRail(matBorder, height, 0.012, width / 2 + matBorder / 2, 0, depth * 0.28, matMaterial);
+    addRectFrame(0, matBorder, 0.014, depth * 0.32, matMaterial);
+
+    // Filet doré fin autour du passe-partout
+    const fillet = new THREE.MeshStandardMaterial({
+        color: 0xc9a227,
+        roughness: 0.35,
+        metalness: 0.75
+    });
+    addRectFrame(-0.004, 0.006, 0.01, depth * 0.34, fillet);
     
-    // Pour les cadres ornés, ajouter des détails supplémentaires
     if (style.name === 'Orné doré') {
         const cornerDetail = new THREE.Mesh(
-            new THREE.BoxGeometry(depth * 1.5, depth * 1.5, depth * 1.2),
-            frameMaterial
+            new THREE.BoxGeometry(depth * 1.35, depth * 1.35, depth * 0.9),
+            highlightMaterial
         );
-        const corners = [
-            { x: -width / 2 - depth / 2, y: height / 2 + depth / 2 },
-            { x: width / 2 + depth / 2, y: height / 2 + depth / 2 },
-            { x: -width / 2 - depth / 2, y: -height / 2 - depth / 2 },
-            { x: width / 2 + depth / 2, y: -height / 2 - depth / 2 }
-        ];
-        corners.forEach(corner => {
+        [
+            { x: -width / 2 - outer, y: height / 2 + outer },
+            { x: width / 2 + outer, y: height / 2 + outer },
+            { x: -width / 2 - outer, y: -height / 2 - outer },
+            { x: width / 2 + outer, y: -height / 2 - outer }
+        ].forEach(corner => {
             const cornerMesh = cornerDetail.clone();
             cornerMesh.position.set(corner.x, corner.y, depth * 0.05);
             cornerMesh.castShadow = true;
@@ -1251,10 +1336,28 @@ function loadPainting(artwork, position) {
                 const paintingGroup = new THREE.Group();
                 
                 const frontPainting = new THREE.Mesh(geometry, frontMaterial);
-                frontPainting.castShadow = true;
+                // Pas de castShadow sur la toile : évite l’ombre diagonale dure sur le mur
+                frontPainting.castShadow = false;
                 frontPainting.receiveShadow = true;
                 frontPainting.renderOrder = 1;
                 paintingGroup.add(frontPainting);
+
+                // Verre musée discret (overlay transparent — évite MeshPhysical/transmission coûteux)
+                const glass = new THREE.Mesh(
+                    geometry,
+                    new THREE.MeshStandardMaterial({
+                        color: 0xe8f2ff,
+                        transparent: true,
+                        opacity: 0.1,
+                        roughness: 0.12,
+                        metalness: 0.05,
+                        side: THREE.FrontSide,
+                        depthWrite: false
+                    })
+                );
+                glass.position.z = 0.012;
+                glass.renderOrder = 2;
+                paintingGroup.add(glass);
                 
                 const backPainting = new THREE.Mesh(geometry, backMaterial);
                 backPainting.rotation.y = Math.PI;
@@ -1594,7 +1697,7 @@ function setupLights(configName) {
             // Calculer les positions des 2 spots (un de chaque côté du tableau)
             // Positionnement symétrique pour réduire les ombres portées
             let spot1X, spot1Z, spot2X, spot2Z;
-            const spotDistanceFromWall = 0.5; // Distance minimale du spot par rapport au mur (ajustée pour l'angle optimal)
+            const spotDistanceFromWall = 1.15; // Plus loin du mur : spots au plafond, pas collés à la toile
             
             if (Math.abs(paintingRot - Math.PI / 2) < 0.1) {
                 // Mur gauche : spots à droite du tableau, positionnés symétriquement
@@ -1659,9 +1762,11 @@ function setupLights(configName) {
                     spot.castShadow = true;
                     spot.shadow.mapSize.width = 1024;
                     spot.shadow.mapSize.height = 1024;
-                    spot.shadow.bias = -0.00015;
-                    spot.shadow.normalBias = 0.03;
-                    spot.shadow.radius = 3;
+                    spot.shadow.bias = -0.0002;
+                    spot.shadow.normalBias = 0.04;
+                    spot.shadow.radius = 6;
+                    spot.shadow.camera.near = 0.3;
+                    spot.shadow.camera.far = spot.distance;
                     shadowSpotCount++;
                 } else {
                     spot.castShadow = false;
@@ -1677,10 +1782,12 @@ function setupLights(configName) {
                 }
                 spotHelpers.push(helper);
                 
-                // Créer l'objet visuel du spot au plafond
+                // Spot mesh au plafond, orienté vers le tableau (plus de disques “plaqués” au mur)
+                const spotTarget = new THREE.Vector3(paintingPos.x, paintingCenterY, paintingPos.z);
                 const spotMesh = createSpotMesh(
-                    new THREE.Vector3(spotX, spotY, spotZ),
-                    new THREE.Color(config.spots.colorTemperature)
+                    new THREE.Vector3(spotX, Math.min(spotY, ceilingHeight - 0.05), spotZ),
+                    new THREE.Color(config.spots.colorTemperature),
+                    spotTarget
                 );
                 scene.add(spotMesh);
                 spotMeshes.push(spotMesh);
@@ -1898,12 +2005,15 @@ async function init() {
         controls.zoomSpeed = 3.0; // Zoom beaucoup plus puissant
         controls.target.set(0, 1.5, -25); // Cible au centre de la salle agrandie
         
-        // Sol, murs et plafond
+        // Sol, murs, plinthes/cimaise et plafond
         const floor = createGalleryFloor();
         scene.add(floor);
         
         const walls = createGalleryWalls();
         scene.add(walls);
+
+        const trim = createGalleryTrim();
+        scene.add(trim);
         
         const ceiling = createGalleryCeiling();
         scene.add(ceiling);
