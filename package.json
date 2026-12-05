@@ -1,0 +1,8 @@
+{
+  "name": "les-yeux-de-mona",
+  "private": true,
+  "description": "Static site for Les Yeux de Mona. The build copies site/ and images/ into dist/ for Amplify.",
+  "scripts": {
+    "build": "rm -rf dist && mkdir -p dist && cp -R site/. dist/ && cp -R images dist/images"
+  }
+}
