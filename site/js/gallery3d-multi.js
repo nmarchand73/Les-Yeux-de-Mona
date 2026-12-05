@@ -1460,29 +1460,22 @@ function loadPainting(artwork, position) {
                 }
                 
                 const geometry = new THREE.PlaneGeometry(width, height, 1, 1);
+                // Keep sampler count low: with many SpotLight shadow maps, WebGL maxes at
+                // MAX_TEXTURE_IMAGE_UNITS(16). map+normal+roughness+emissive+env+shadows
+                // blew past that and blanked every paint layer (#all=1).
                 const canvasNormalMap = ensureSharedCanvasNormalMap();
-                const canvasRoughnessMap = ensureSharedCanvasRoughnessMap();
-                const envMap = ensureSharedEnvironmentMap();
 
-                // MeshStandardMaterial (not Physical/clearcoat): Physical + clearcoat×20
-                // paintings was dropping the paint layer (only brown stretcher showed
-                // through the mat). Standard + weave normal + env sheen stays visible.
                 const paintMaterial = new THREE.MeshStandardMaterial({
                     map: texture,
                     normalMap: canvasNormalMap,
-                    normalScale: new THREE.Vector2(0.18, 0.18),
-                    roughnessMap: canvasRoughnessMap,
-                    roughness: 0.45,
-                    metalness: 0.02,
-                    emissiveMap: texture,
-                    emissive: 0xffffff,
-                    emissiveIntensity: 0.18,
+                    normalScale: new THREE.Vector2(0.15, 0.15),
+                    roughness: 0.42,
+                    metalness: 0.0,
+                    // No emissiveMap/envMap/roughnessMap — each is another texture unit
+                    emissive: 0x000000,
+                    emissiveIntensity: 0,
                     side: THREE.FrontSide
                 });
-                if (envMap) {
-                    paintMaterial.envMap = envMap;
-                    paintMaterial.envMapIntensity = 0.35;
-                }
 
                 if (!sharedBackMaterial) {
                     sharedBackMaterial = new THREE.MeshStandardMaterial({
@@ -1811,7 +1804,9 @@ function setupLights(configName) {
         }
         
         // Limiter le nombre de spots avec ombres pour les performances
-        const maxShadowSpots = Math.min(12, loadedPaintings.length);
+        // Hard cap: each shadow map consumes a texture unit in the fragment shader.
+        // Stay well under MAX_TEXTURE_IMAGE_UNITS(16) with material maps.
+        const maxShadowSpots = Math.min(2, loadedPaintings.length);
         let shadowSpotCount = 0;
         
         // Parcourir tous les tableaux chargés et créer 2 spots pour chacun (un de chaque côté)
@@ -2149,10 +2144,8 @@ async function init() {
         renderer.toneMappingExposure = GALLERY_EXPOSURE;
         renderer.outputColorSpace = THREE.SRGBColorSpace;
 
-        // Shared PBR maps for varnish + weave (created once for all paintings)
-        ensureSharedEnvironmentMap();
+        // Shared weave normal only (env/roughness maps skipped on paints to save units)
         ensureSharedCanvasNormalMap();
-        ensureSharedCanvasRoughnessMap();
         
         container.appendChild(renderer.domElement);
         
