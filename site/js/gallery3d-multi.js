@@ -1401,10 +1401,15 @@ function ensureSharedClearcoatNormalMap() {
 /** Env map galerie pour reflets de vernis (PMREM, partagée). */
 function ensureSharedEnvironmentMap() {
     if (sharedEnvironmentMap || !renderer) return sharedEnvironmentMap;
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    pmrem.compileEquirectangularShader();
-    sharedEnvironmentMap = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmrem.dispose();
+    try {
+        const pmrem = new THREE.PMREMGenerator(renderer);
+        pmrem.compileEquirectangularShader();
+        sharedEnvironmentMap = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+        pmrem.dispose();
+    } catch (err) {
+        console.warn('Environment map unavailable, continuing without it:', err);
+        sharedEnvironmentMap = null;
+    }
     return sharedEnvironmentMap;
 }
 
@@ -1457,33 +1462,26 @@ function loadPainting(artwork, position) {
                 const geometry = new THREE.PlaneGeometry(width, height, 1, 1);
                 const canvasNormalMap = ensureSharedCanvasNormalMap();
                 const canvasRoughnessMap = ensureSharedCanvasRoughnessMap();
-                const clearcoatNormalMap = ensureSharedClearcoatNormalMap();
                 const envMap = ensureSharedEnvironmentMap();
 
-                // Single-layer PBR: pigment + weave (base) + varnish film (clearcoat).
-                // Sources: Three.js MeshPhysicalMaterial clearcoat docs; CraftPBR coat layering;
-                // ERCO museum angle for lighting (spots). No separate varnish plane — it
-                // flattens color and doubles PhysicalMaterial cost ×20 paintings.
-                const paintMaterial = new THREE.MeshPhysicalMaterial({
+                // MeshStandardMaterial (not Physical/clearcoat): Physical + clearcoat×20
+                // paintings was dropping the paint layer (only brown stretcher showed
+                // through the mat). Standard + weave normal + env sheen stays visible.
+                const paintMaterial = new THREE.MeshStandardMaterial({
                     map: texture,
                     normalMap: canvasNormalMap,
-                    normalScale: new THREE.Vector2(0.22, 0.22),
+                    normalScale: new THREE.Vector2(0.18, 0.18),
                     roughnessMap: canvasRoughnessMap,
-                    roughness: 0.52,
-                    metalness: 0.0,
-                    clearcoat: 0.85,
-                    clearcoatRoughness: 0.12,
-                    clearcoatNormalMap,
-                    clearcoatNormalScale: new THREE.Vector2(0.12, 0.12),
-                    // Tiny emissive only — high emissiveMap washes out PBR (flattens varnish)
+                    roughness: 0.45,
+                    metalness: 0.02,
                     emissiveMap: texture,
                     emissive: 0xffffff,
-                    emissiveIntensity: 0.06,
+                    emissiveIntensity: 0.18,
                     side: THREE.FrontSide
                 });
                 if (envMap) {
                     paintMaterial.envMap = envMap;
-                    paintMaterial.envMapIntensity = 0.75;
+                    paintMaterial.envMapIntensity = 0.35;
                 }
 
                 if (!sharedBackMaterial) {
@@ -1497,23 +1495,23 @@ function loadPainting(artwork, position) {
 
                 const paintingGroup = new THREE.Group();
 
-                // Châssis / épaisseur de toile (côtés visibles en perspective)
-                const stretcherDepth = 0.028;
+                // Châssis only as a thin rim behind the paint (must not fill the mat opening)
+                const stretcherDepth = 0.022;
                 const stretcher = new THREE.Mesh(
-                    new THREE.BoxGeometry(width * 0.995, height * 0.995, stretcherDepth),
+                    new THREE.BoxGeometry(width + 0.01, height + 0.01, stretcherDepth),
                     new THREE.MeshStandardMaterial({
-                        color: 0x8a7355,
+                        color: 0x6e5538,
                         roughness: 0.9,
                         metalness: 0.0
                     })
                 );
-                stretcher.position.z = -stretcherDepth / 2 - 0.002;
+                stretcher.position.z = -stretcherDepth / 2 - 0.003;
                 stretcher.castShadow = true;
                 stretcher.receiveShadow = true;
                 paintingGroup.add(stretcher);
 
                 const paintLayer = new THREE.Mesh(geometry, paintMaterial);
-                paintLayer.position.z = 0.001;
+                paintLayer.position.z = 0.002;
                 paintLayer.castShadow = false;
                 paintLayer.receiveShadow = true;
                 paintLayer.renderOrder = 1;
@@ -2155,7 +2153,6 @@ async function init() {
         ensureSharedEnvironmentMap();
         ensureSharedCanvasNormalMap();
         ensureSharedCanvasRoughnessMap();
-        ensureSharedClearcoatNormalMap();
         
         container.appendChild(renderer.domElement);
         
