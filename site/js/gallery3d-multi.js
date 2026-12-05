@@ -13,6 +13,7 @@ let spotLights = [];
 let spotHelpers = [];
 let spotMeshes = []; // Objets 3D visibles représentant les spots au plafond
 let ambientLight = null;
+let hemisphereLight = null;
 let fillLights = []; // Tableau pour stocker toutes les fill lights
 let spotOnlyMode = false;
 let showHelpers = false; // Afficher les helpers (masqués par défaut)
@@ -22,6 +23,8 @@ let areaLight = null;
 let animationEnabled = false;
 let animationTime = 0;
 let artworksData = []; // Données des œuvres à afficher
+const GALLERY_EXPOSURE = 1.85;
+const GALLERY_FOG_DENSITY = 0.004;
 
 // Textures partagées pour optimiser l'utilisation des unités de texture WebGL
 let sharedCanvasNormalMap = null;
@@ -40,26 +43,33 @@ const lightConfigurations = {
         spots: {
             enabled: true,
             count: 3,
-            colorTemperature: 0xfff4e5,
-            defaultIntensity: 1.0,
+            colorTemperature: 0xfff1de,
+            defaultIntensity: 1.35,
             spacing: 0.8,
-            distanceFromWall: 0.6,
+            distanceFromWall: 0.85,
             angle: 30 * Math.PI / 180,
-            beamAngle: 40 * Math.PI / 180,
-            distance: 20,
-            penumbra: 0.3,
-            decay: 1.5
+            // SpotLight.angle is radians (cone half-angle), not a tan*distance product
+            beamAngle: 32 * Math.PI / 180,
+            distance: 18,
+            penumbra: 0.45,
+            decay: 1.2
         },
         ambientLight: {
             enabled: true,
-            color: 0xffffff,
-            intensity: 0.8 // Intensité augmentée pour que les murs blancs soient bien visibles
+            color: 0xfff8f0,
+            intensity: 0.35
+        },
+        hemisphereLight: {
+            enabled: true,
+            skyColor: 0xf7f5f0,
+            groundColor: 0x8b7355,
+            intensity: 0.55
         },
         fillLight: {
             enabled: true,
             type: 'point',
-            color: 0xffffff,
-            intensity: 0.4,
+            color: 0xfff4e8,
+            intensity: 0.55,
             position: { x: 0, y: 5, z: 0 }
         },
         directionalLight: {
@@ -74,27 +84,33 @@ const lightConfigurations = {
         spots: {
             enabled: true,
             count: 3,
-            colorTemperature: 0xfff4e5,
-            defaultIntensity: 0.3,
+            colorTemperature: 0xfff1de,
+            defaultIntensity: 0.7,
             spacing: 0.8,
-            distanceFromWall: 0.6,
+            distanceFromWall: 0.85,
             angle: 30 * Math.PI / 180,
-            beamAngle: 40 * Math.PI / 180,
-            distance: 20,
-            penumbra: 0.3,
-            decay: 1.5,
+            beamAngle: 28 * Math.PI / 180,
+            distance: 18,
+            penumbra: 0.4,
+            decay: 1.2,
             animated: true
         },
         ambientLight: {
             enabled: true,
-            color: 0xffffff,
-            intensity: 0.6 // Augmentée pour mieux éclairer les murs et leurs textures
+            color: 0xfff8f0,
+            intensity: 0.25
+        },
+        hemisphereLight: {
+            enabled: true,
+            skyColor: 0xf7f5f0,
+            groundColor: 0x6b5344,
+            intensity: 0.35
         },
         fillLight: {
             enabled: true,
             type: 'point',
-            color: 0xffffff,
-            intensity: 0.8,
+            color: 0xfff4e8,
+            intensity: 0.45,
             position: { x: 0, y: 4.5, z: -6.5 }
         },
         directionalLight: {
@@ -109,28 +125,34 @@ const lightConfigurations = {
         spots: {
             enabled: true,
             count: 3,
-            colorTemperature: 0xfff4e5,
-            defaultIntensity: 1.0,
+            colorTemperature: 0xfff1de,
+            defaultIntensity: 1.2,
             spacing: 0.8,
-            distanceFromWall: 0.6,
+            distanceFromWall: 0.85,
             angle: 30 * Math.PI / 180,
-            beamAngle: 40 * Math.PI / 180,
-            distance: 20,
-            penumbra: 0.3,
-            decay: 1.5,
+            beamAngle: 30 * Math.PI / 180,
+            distance: 18,
+            penumbra: 0.4,
+            decay: 1.2,
             animated: true,
             animationType: 'caterpillar'
         },
         ambientLight: {
             enabled: true,
-            color: 0xffffff,
-            intensity: 0.7 // Augmentée pour mieux éclairer les murs et leurs textures
+            color: 0xfff8f0,
+            intensity: 0.3
+        },
+        hemisphereLight: {
+            enabled: true,
+            skyColor: 0xf7f5f0,
+            groundColor: 0x8b7355,
+            intensity: 0.45
         },
         fillLight: {
             enabled: true,
             type: 'point',
-            color: 0xffffff,
-            intensity: 0.3,
+            color: 0xfff4e8,
+            intensity: 0.4,
             position: { x: 0, y: 5, z: 0 }
         },
         directionalLight: {
@@ -708,10 +730,10 @@ function createGalleryWalls() {
     const wallMaterial = new THREE.MeshStandardMaterial({
         map: wallTexture,
         color: 0xf7f5f0, // Blanc cassé/ivoire typique des murs de musée (plus chaud que le blanc pur)
-        roughness: 0.8, // Surface légèrement plus matte pour un rendu de plâtre
+        roughness: 0.88,
         metalness: 0.0,
-        flatShading: false
-        // Pas de normalMap, roughnessMap ni envMap pour économiser les uniformes
+        flatShading: false,
+        envMapIntensity: 0
     });
     
     const wallHeight = 8;
@@ -1035,10 +1057,10 @@ const frameStyles = {
         name: 'Orné doré'
     },
     black_modern: {
-        color: 0x1a1a1a, // Noir moderne
-        roughness: 0.4,
-        metalness: 0.1,
-        depth: 0.08,
+        color: 0x2c241c, // Brun-noir laqué (moins “plastique” que le noir plat)
+        roughness: 0.35,
+        metalness: 0.25,
+        depth: 0.09,
         name: 'Moderne noir'
     },
     mahogany: {
@@ -1071,7 +1093,7 @@ function getFrameStyle(index) {
     return frameStyles[styleKeys[index % styleKeys.length]];
 }
 
-// Fonction pour créer un cadre avec un style spécifique
+// Fonction pour créer un cadre avec un style spécifique (baguette + passe-partout)
 function createFrame(width, height, style = null) {
     const frameGroup = new THREE.Group();
     
@@ -1081,69 +1103,71 @@ function createFrame(width, height, style = null) {
     }
     
     const depth = style.depth || 0.1;
+    const moulding = depth * 0.55;
     const frameMaterial = new THREE.MeshStandardMaterial({
         color: style.color,
         roughness: style.roughness,
         metalness: style.metalness
-        // Pas d'envMapIntensity pour économiser les uniformes
+    });
+    const innerMaterial = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(style.color).multiplyScalar(0.72).getHex(),
+        roughness: Math.min(1, style.roughness + 0.15),
+        metalness: style.metalness * 0.6
+    });
+    // Passe-partout ivoire : isole l’œuvre et donne de la profondeur
+    const matBorder = Math.max(0.045, Math.min(width, height) * 0.045);
+    const matMaterial = new THREE.MeshStandardMaterial({
+        color: 0xf3efe6,
+        roughness: 0.92,
+        metalness: 0.0
     });
     
-    // Créer les 4 côtés du cadre
-    const topFrame = new THREE.Mesh(
-        new THREE.BoxGeometry(width + depth * 2, depth, depth),
-        frameMaterial
-    );
-    topFrame.position.set(0, height / 2 + depth / 2, 0);
-    topFrame.castShadow = true;
-    topFrame.receiveShadow = true;
-    frameGroup.add(topFrame);
+    const addRail = (w, h, d, x, y, z, material) => {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+        mesh.position.set(x, y, z);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        frameGroup.add(mesh);
+    };
     
-    const bottomFrame = new THREE.Mesh(
-        new THREE.BoxGeometry(width + depth * 2, depth, depth),
-        frameMaterial
-    );
-    bottomFrame.position.set(0, -height / 2 - depth / 2, 0);
-    bottomFrame.castShadow = true;
-    bottomFrame.receiveShadow = true;
-    frameGroup.add(bottomFrame);
+    // Baguette extérieure
+    const outerW = width + depth * 2;
+    const outerH = height + depth * 2;
+    addRail(outerW, depth, depth, 0, height / 2 + depth / 2, 0, frameMaterial);
+    addRail(outerW, depth, depth, 0, -height / 2 - depth / 2, 0, frameMaterial);
+    addRail(depth, height, depth, -width / 2 - depth / 2, 0, 0, frameMaterial);
+    addRail(depth, height, depth, width / 2 + depth / 2, 0, 0, frameMaterial);
     
-    const leftFrame = new THREE.Mesh(
-        new THREE.BoxGeometry(depth, height, depth),
-        frameMaterial
-    );
-    leftFrame.position.set(-width / 2 - depth / 2, 0, 0);
-    leftFrame.castShadow = true;
-    leftFrame.receiveShadow = true;
-    frameGroup.add(leftFrame);
+    // Lèvre intérieure (chanfrein simulé)
+    addRail(width + moulding, moulding * 0.55, depth * 0.55, 0, height / 2 + moulding * 0.15, depth * 0.12, innerMaterial);
+    addRail(width + moulding, moulding * 0.55, depth * 0.55, 0, -height / 2 - moulding * 0.15, depth * 0.12, innerMaterial);
+    addRail(moulding * 0.55, height + moulding * 0.2, depth * 0.55, -width / 2 - moulding * 0.15, 0, depth * 0.12, innerMaterial);
+    addRail(moulding * 0.55, height + moulding * 0.2, depth * 0.55, width / 2 + moulding * 0.15, 0, depth * 0.12, innerMaterial);
     
-    const rightFrame = new THREE.Mesh(
-        new THREE.BoxGeometry(depth, height, depth),
-        frameMaterial
-    );
-    rightFrame.position.set(width / 2 + depth / 2, 0, 0);
-    rightFrame.castShadow = true;
-    rightFrame.receiveShadow = true;
-    frameGroup.add(rightFrame);
+    // Passe-partout
+    const matOuterW = width + matBorder * 2;
+    const matOuterH = height + matBorder * 2;
+    addRail(matOuterW, matBorder, 0.012, 0, height / 2 + matBorder / 2, depth * 0.28, matMaterial);
+    addRail(matOuterW, matBorder, 0.012, 0, -height / 2 - matBorder / 2, depth * 0.28, matMaterial);
+    addRail(matBorder, height, 0.012, -width / 2 - matBorder / 2, 0, depth * 0.28, matMaterial);
+    addRail(matBorder, height, 0.012, width / 2 + matBorder / 2, 0, depth * 0.28, matMaterial);
     
     // Pour les cadres ornés, ajouter des détails supplémentaires
     if (style.name === 'Orné doré') {
-        // Ajouter des coins décoratifs
         const cornerDetail = new THREE.Mesh(
             new THREE.BoxGeometry(depth * 1.5, depth * 1.5, depth * 1.2),
             frameMaterial
         );
-        
-        // 4 coins
         const corners = [
             { x: -width / 2 - depth / 2, y: height / 2 + depth / 2 },
             { x: width / 2 + depth / 2, y: height / 2 + depth / 2 },
             { x: -width / 2 - depth / 2, y: -height / 2 - depth / 2 },
             { x: width / 2 + depth / 2, y: -height / 2 - depth / 2 }
         ];
-        
         corners.forEach(corner => {
             const cornerMesh = cornerDetail.clone();
-            cornerMesh.position.set(corner.x, corner.y, 0);
+            cornerMesh.position.set(corner.x, corner.y, depth * 0.05);
+            cornerMesh.castShadow = true;
             frameGroup.add(cornerMesh);
         });
     }
@@ -1172,6 +1196,11 @@ function loadPainting(artwork, position) {
             imagePath,
             (texture) => {
                 texture.colorSpace = THREE.SRGBColorSpace;
+                texture.anisotropy = Math.min(8, renderer?.capabilities?.getMaxAnisotropy?.() || 4);
+                texture.generateMipmaps = true;
+                texture.minFilter = THREE.LinearMipmapLinearFilter;
+                texture.magFilter = THREE.LinearFilter;
+                texture.needsUpdate = true;
                 
                 let width, height;
                 
@@ -1194,17 +1223,16 @@ function loadPainting(artwork, position) {
                 
                 const geometry = new THREE.PlaneGeometry(width, height);
                 
-                // Matériau simplifié au maximum pour éviter de dépasser la limite WebGL
-                // Pas de textures partagées inutilisées pour économiser les uniformes
-                // On utilise seulement map (1 texture par matériau) pour éviter les problèmes de limite
-                // L'envMap est désactivée pour réduire le nombre d'unités de texture utilisées
-                // On simule l'effet de reflet avec une rugosité réduite
+                // Canvas lisible sous éclairage muséal : albedo + léger self-illum
+                // (évite les toiles noires quand les spots sont mal orientés)
                 const frontMaterial = new THREE.MeshStandardMaterial({
                     map: texture,
+                    emissiveMap: texture,
+                    emissive: 0xffffff,
+                    emissiveIntensity: 0.42,
                     side: THREE.FrontSide,
-                    roughness: 0.25, // Rugosité réduite pour simuler le vernis/reflet
+                    roughness: 0.62,
                     metalness: 0.0
-                    // Pas d'envMap pour économiser une unité de texture
                 });
                 
                 // Matériau partagé pour le dos de tous les tableaux (identique pour tous)
@@ -1433,6 +1461,9 @@ function setupLights(configName) {
     spotMeshes = [];
     
     if (ambientLight) scene.remove(ambientLight);
+    ambientLight = null;
+    if (hemisphereLight) scene.remove(hemisphereLight);
+    hemisphereLight = null;
     fillLights.forEach(light => scene.remove(light));
     fillLights = [];
     fillLight = null; // Réinitialiser pour compatibilité
@@ -1452,13 +1483,23 @@ function setupLights(configName) {
     const ceilingHeight = 3; // Hauteur du plafond à 3m
     const paintingHeight = 1.5;
     
-    // Lumière ambiante
+    // Lumière ambiante douce (complétée par HemisphereLight)
     if (config.ambientLight && config.ambientLight.enabled) {
         ambientLight = new THREE.AmbientLight(
             config.ambientLight.color,
             config.ambientLight.intensity
         );
         scene.add(ambientLight);
+    }
+
+    if (config.hemisphereLight && config.hemisphereLight.enabled) {
+        hemisphereLight = new THREE.HemisphereLight(
+            config.hemisphereLight.skyColor,
+            config.hemisphereLight.groundColor,
+            config.hemisphereLight.intensity
+        );
+        hemisphereLight.position.set(0, ceilingHeight, 0);
+        scene.add(hemisphereLight);
     }
     
     // Lumière de remplissage - Point lights stratégiques pour éclairer toute la salle
@@ -1471,14 +1512,16 @@ function setupLights(configName) {
             { x: -15, y: fillLightHeight, z: -12.5 },
             { x: 15, y: fillLightHeight, z: -12.5 },
             { x: -15, y: fillLightHeight, z: 12.5 },
-            { x: 15, y: fillLightHeight, z: 12.5 }
+            { x: 15, y: fillLightHeight, z: 12.5 },
+            { x: 0, y: fillLightHeight, z: 0 }
         ];
         
         fillLightPositions.forEach((pos, index) => {
             const pointLight = new THREE.PointLight(
                 config.fillLight.color,
-                config.fillLight.intensity * 0.4, // Réduire l'intensité car on en a plusieurs
-                100 // Grande portée pour couvrir toute la salle
+                config.fillLight.intensity * 0.55,
+                80,
+                1.5
             );
             pointLight.position.set(pos.x, pos.y, pos.z);
             pointLight.castShadow = false; // Pas d'ombres pour les performances
@@ -1589,16 +1632,18 @@ function setupLights(configName) {
                 const spotX = spotIndex === 0 ? spot1X : spot2X;
                 const spotZ = spotIndex === 0 ? spot1Z : spot2Z;
                 
-                // Créer le spot avec un angle de faisceau optimisé (10-15° pour un éclairage précis)
-                const optimalBeamAngle = 12 * Math.PI / 180; // 12° pour un éclairage précis des œuvres
-                // Utiliser la valeur du slider si disponible, sinon la valeur par défaut
+                // SpotLight.angle = cone half-angle in radians (was wrongly tanθ×distance → near-black canvases)
+                const beamAngle = Math.min(
+                    Math.PI / 2 - 0.05,
+                    config.spots.beamAngle || (32 * Math.PI / 180)
+                );
                 const slider = document.getElementById('spot-intensity-slider');
                 const initialIntensity = slider ? parseFloat(slider.value) : config.spots.defaultIntensity;
                 const spot = new THREE.SpotLight(
                     config.spots.colorTemperature,
-                    initialIntensity * 2.5, // Intensité plus puissante
-                    config.spots.distance * 1.5,
-                    Math.tan(optimalBeamAngle) * config.spots.distance * 1.5,
+                    initialIntensity * 2.8,
+                    config.spots.distance,
+                    beamAngle,
                     config.spots.penumbra,
                     config.spots.decay
                 );
@@ -1612,11 +1657,11 @@ function setupLights(configName) {
                 // Limiter à 1 spot avec ombre par tableau pour les performances
                 if (shadowSpotCount < maxShadowSpots && spotIndex === 0) {
                     spot.castShadow = true;
-                    spot.shadow.mapSize.width = 2048;
-                    spot.shadow.mapSize.height = 2048;
-                    spot.shadow.bias = -0.0001;
-                    spot.shadow.normalBias = 0.02;
-                    spot.shadow.radius = 4;
+                    spot.shadow.mapSize.width = 1024;
+                    spot.shadow.mapSize.height = 1024;
+                    spot.shadow.bias = -0.00015;
+                    spot.shadow.normalBias = 0.03;
+                    spot.shadow.radius = 3;
                     shadowSpotCount++;
                 } else {
                     spot.castShadow = false;
@@ -1673,6 +1718,9 @@ function setupLights(configName) {
         if (ambientLight) {
             ambientLight.intensity = 0;
         }
+        if (hemisphereLight) {
+            hemisphereLight.intensity = 0;
+        }
         fillLights.forEach(light => {
             light.intensity = 0;
         });
@@ -1682,7 +1730,7 @@ function setupLights(configName) {
             const multiplier = 1.5;
             const newIntensity = Math.min(currentSliderValue * multiplier, parseFloat(slider.max));
             spotLights.forEach(spot => {
-                spot.intensity = newIntensity * 2.5; // Intensité plus puissante
+                spot.intensity = newIntensity * 2.8;
             });
         }
     }
@@ -1809,8 +1857,9 @@ async function init() {
         
         // Scène
         scene = new THREE.Scene();
-        scene.background = new THREE.Color(0xffffff); // Blanc pur pour le fond (standard musée/galerie)
-        scene.fog = new THREE.FogExp2(0xffffff, 0.015); // Brouillard blanc
+        scene.background = new THREE.Color(0xf3efe6); // Ivoire musée (évite le “vide” gris)
+        // Brouillard léger seulement : 0.015 lessivait murs/sol en gris
+        scene.fog = new THREE.FogExp2(0xf3efe6, GALLERY_FOG_DENSITY);
         
         // Caméra
         camera = new THREE.PerspectiveCamera(
@@ -1831,11 +1880,11 @@ async function init() {
             depth: true
         });
         renderer.setSize(window.innerWidth, window.innerHeight);
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 3));
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
         renderer.shadowMap.enabled = true;
         renderer.shadowMap.type = THREE.PCFSoftShadowMap;
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
-        renderer.toneMappingExposure = 1.2; // Exposition réduite pour préserver les textures des murs
+        renderer.toneMappingExposure = GALLERY_EXPOSURE;
         renderer.outputColorSpace = THREE.SRGBColorSpace;
         
         container.appendChild(renderer.domElement);
@@ -2005,9 +2054,13 @@ function toggleSpotOnlyMode(enabled) {
             light.intensity = 0;
         });
         
+        if (hemisphereLight) {
+            hemisphereLight.intensity = 0;
+        }
+
         // Réduire l'exposition du tone mapping pour un effet plus dramatique
         if (renderer) {
-            renderer.toneMappingExposure = 0.8; // Réduire l'exposition pour plus de contraste
+            renderer.toneMappingExposure = 1.15;
         }
         
         // Augmenter modérément l'intensité des spots (mais pas trop pour garder le contraste)
@@ -2019,7 +2072,7 @@ function toggleSpotOnlyMode(enabled) {
         if (config.spots && config.spots.enabled && spotLights.length > 0) {
             // Configuration avec spots : augmenter modérément les spots
             spotLights.forEach(spot => {
-                spot.intensity = newIntensity * 2.5; // Intensité plus puissante
+                spot.intensity = newIntensity * 2.8;
             });
         }
         
@@ -2033,17 +2086,19 @@ function toggleSpotOnlyMode(enabled) {
         if (ambientLight && config.ambientLight && config.ambientLight.enabled) {
             ambientLight.intensity = config.ambientLight.intensity;
         }
+        if (hemisphereLight && config.hemisphereLight && config.hemisphereLight.enabled) {
+            hemisphereLight.intensity = config.hemisphereLight.intensity;
+        }
         // Rétablir toutes les fill lights
         if (config.fillLight && config.fillLight.enabled) {
-            const baseIntensity = config.fillLight.intensity * 0.4;
+            const baseIntensity = config.fillLight.intensity * 0.55;
             fillLights.forEach(light => {
                 light.intensity = baseIntensity;
             });
         }
         
-        // Restaurer l'exposition normale du tone mapping (réduite pour préserver les textures des murs)
         if (renderer) {
-            renderer.toneMappingExposure = 1.2; // Exposition réduite pour mieux voir les textures des murs
+            renderer.toneMappingExposure = GALLERY_EXPOSURE;
         }
         
         // Restaurer l'intensité normale des spots
@@ -2055,7 +2110,7 @@ function toggleSpotOnlyMode(enabled) {
             
             if (config.spots && config.spots.enabled && spotLights.length > 0) {
                 spotLights.forEach(spot => {
-                    spot.intensity = originalIntensity * 2.5; // Intensité plus puissante
+                    spot.intensity = originalIntensity * 2.8;
                 });
             }
             
